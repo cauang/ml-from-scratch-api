@@ -1,0 +1,16 @@
+[project]
+name = "ml-from-scratch-api"
+version = "1.0.0"
+description = "FastAPI ML inference service backed by from-scratch NumPy implementations of kNN, Naive Bayes, Perceptron, Linear Regression, and MLP."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 105
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
