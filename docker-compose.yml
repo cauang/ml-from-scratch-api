@@ -1,0 +1,7 @@
+services:
+  ml-api:
+    build: .
+    container_name: ml-from-scratch-api
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
