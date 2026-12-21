@@ -6,24 +6,58 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+        run: pip install -r requirements-dev.txt
 
-      - name: Lint with Ruff
-        run: ruff check src tests
+      - name: Lint
+        run: ruff check .
+
+      - name: Check formatting
+        run: ruff format --check .
+
+      - name: Check types
+        run: mypy
 
       - name: Run tests
-        run: pytest -v
+        run: pytest --cov --cov-report=term-missing --cov-fail-under=95
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t ml-from-scratch-api .
+
+      - name: Smoke test
+        run: |
+          docker run -d --name api -p 8000:8000 ml-from-scratch-api
+          for _ in $(seq 30); do
+            curl -fsS http://127.0.0.1:8000/health && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/api/v1/predict/wine \
+            -H "Content-Type: application/json" -d '{"alcohol": 11.8}' \
+            || { docker logs api; exit 1; }
+          if docker logs api 2>&1 | grep "Ignoring"; then
+            echo "The bundle trained at build time was not reused"; exit 1
+          fi
