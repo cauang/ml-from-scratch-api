@@ -121,7 +121,12 @@ class MixedNaiveBayes:
 
 
 class LinearRegression:
-    """Ordinary least squares through the normal equations, with a pseudo-inverse."""
+    """Ordinary least squares solved with the Moore-Penrose pseudo-inverse.
+
+    The pseudo-inverse is taken from the design matrix itself. Going through the normal
+    equations (``pinv(X.T @ X) @ X.T @ y``) would square the condition number and lose
+    precision when columns are almost collinear.
+    """
 
     @staticmethod
     def _with_intercept(features: FloatArray) -> FloatArray:
@@ -129,7 +134,8 @@ class LinearRegression:
 
     def fit(self, features: FloatArray, target: FloatArray) -> Self:
         design = self._with_intercept(features)
-        self.coefficients = np.linalg.pinv(design.T @ design) @ design.T @ target
+        cutoff = max(design.shape) * np.finfo(float).eps
+        self.coefficients = np.linalg.pinv(design, rcond=cutoff) @ target
         return self
 
     def predict(self, features: FloatArray) -> FloatArray:
