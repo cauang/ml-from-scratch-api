@@ -8,13 +8,14 @@ from src.api.schemas import (
     WinePredictRequest,
     WinePredictResponse,
 )
-from src.ml.trainer import ModelBundle
+from src.ml.artifacts import ModelBundle
 
 router = APIRouter()
 
 
 def _get_bundle(request: Request) -> ModelBundle:
-    return request.app.state.bundle
+    bundle: ModelBundle = request.app.state.bundle
+    return bundle
 
 
 @router.get("/health", response_model=HealthResponse, tags=["System"])
@@ -40,14 +41,12 @@ def model_metrics(request: Request) -> MetricsResponse:
 def predict_credit(payload: CreditPredictRequest, request: Request) -> CreditPredictResponse:
     bundle = _get_bundle(request)
     features = payload.model_dump(exclude={"model"})
-    vec = bundle.credit_encoder.transform_one(features)
+    vec = bundle.credit_encoder.transform([features])
     model = bundle.credit_models[payload.model]
     class_idx = int(model.predict(vec)[0])
-    labels = bundle.credit_encoder.target_labels or ["good", "bad"]
-    label = labels[class_idx] if class_idx < len(labels) else "bad"
     return CreditPredictResponse(
         model_used=payload.model,
-        prediction=label,
+        prediction=bundle.credit_labels[class_idx],
         class_index=class_idx,
         encoded_features=int(vec.shape[1]),
     )
@@ -60,7 +59,7 @@ def predict_credit(payload: CreditPredictRequest, request: Request) -> CreditPre
 )
 def predict_wine(payload: WinePredictRequest, request: Request) -> WinePredictResponse:
     bundle = _get_bundle(request)
-    vec = bundle.wine_encoder.transform_one(payload.to_arff_dict())
+    vec = bundle.wine_encoder.transform([payload.to_arff_dict()])
     model = bundle.wine_models[payload.model]
     score = float(model.predict(vec)[0])
     clamped = max(0.0, min(10.0, score))

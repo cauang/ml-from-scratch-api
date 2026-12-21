@@ -8,6 +8,7 @@ from src.ml.trainer import (
     ARTIFACTS_PATH,
     BENCHMARKS_DIR,
     DATA_DIR,
+    MLP_EPOCHS,
     load_benchmarks,
     load_or_train_bundle,
 )
@@ -17,7 +18,7 @@ def create_app(
     artifacts_path: Path = ARTIFACTS_PATH,
     data_dir: Path = DATA_DIR,
     benchmarks_dir: Path = BENCHMARKS_DIR,
-    mlp_epochs: int = 80,
+    mlp_epochs: int = MLP_EPOCHS,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):

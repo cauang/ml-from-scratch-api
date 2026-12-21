@@ -1,8 +1,12 @@
 import csv
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Self
 
 import numpy as np
+
+from src.ml.models import BoolArray, FloatArray
 
 
 def _parse_attribute(line: str) -> tuple[str, str]:
@@ -23,34 +27,18 @@ def _declared_categories(attr_type: str) -> list[str]:
     return [item.strip().strip("'\"") for item in attr_type.strip("{}").split(",")]
 
 
-@dataclass
-class DatasetEncoder:
-    """Encodes raw feature dicts consistently with the ARFF training matrix and Z-score stats."""
+@dataclass(frozen=True)
+class Dataset:
+    """Raw ARFF content: nothing here has been fitted, scaled or encoded."""
 
-    raw_features: list[tuple[str, bool]]  # (name, is_categorical)
-    categorical_values: dict[str, list[str]]
-    feature_names: list[str]
-    numeric_mask: np.ndarray
-    mean: np.ndarray
-    std: np.ndarray
-    target_labels: list[str] | None = None
-
-    def transform_one(self, payload: dict[str, object]) -> np.ndarray:
-        row: list[float] = []
-        for name, is_cat in self.raw_features:
-            value = payload[name]
-            if is_cat:
-                str_val = str(value)
-                for cat in self.categorical_values[name]:
-                    row.append(1.0 if str_val == cat else 0.0)
-            else:
-                row.append(float(value))
-        vec = np.array([row], dtype=float)
-        vec[:, self.numeric_mask] = (vec[:, self.numeric_mask] - self.mean) / self.std
-        return vec
+    rows: list[dict[str, str]]
+    categorical: dict[str, bool]  # feature name -> is categorical, in file order
+    target: FloatArray
+    target_labels: list[str]  # empty for numeric targets
 
 
-def load_arff_with_encoder(path: str | Path) -> tuple[np.ndarray, np.ndarray, DatasetEncoder]:
+def load_arff(path: str | Path) -> Dataset:
+    """Read an ARFF file whose last attribute is the target."""
     declarations: list[tuple[str, str]] = []
     records: list[list[str]] = []
     reading_data = False
@@ -67,58 +55,75 @@ def load_arff_with_encoder(path: str | Path) -> tuple[np.ndarray, np.ndarray, Da
             elif line.lower().startswith("@data"):
                 reading_data = True
 
-    columns: list[list[float]] = []
-    feature_names: list[str] = []
-    numeric_flags: list[bool] = []
-    raw_features: list[tuple[str, bool]] = []
-    categorical_values: dict[str, list[str]] = {}
+    *features, (_, target_type) = declarations
+    names = [name for name, _ in features]
+    raw_target = [record[-1] for record in records]
+    target_labels: list[str] = []
+    if target_type.startswith("{"):
+        target_labels = _declared_categories(target_type)
+    elif _is_categorical(target_type):
+        target_labels = sorted(set(raw_target))
 
-    for idx, (name, attr_type) in enumerate(declarations[:-1]):
-        values = [row[idx] for row in records]
-        if _is_categorical(attr_type):
-            raw_features.append((name, True))
-            cats = sorted(set(values))
-            categorical_values[name] = cats
-            for cat in cats:
-                columns.append([1.0 if v == cat else 0.0 for v in values])
-                feature_names.append(f"{name}={cat}")
-                numeric_flags.append(False)
-        else:
-            raw_features.append((name, False))
-            columns.append([float(v) for v in values])
-            feature_names.append(name)
-            numeric_flags.append(True)
-
-    _, target_type = declarations[-1]
-    target_values = [row[-1] for row in records]
-    target_labels: list[str] | None = None
-    if _is_categorical(target_type):
-        target_labels = (
-            _declared_categories(target_type)
-            if target_type.startswith("{")
-            else sorted(set(target_values))
-        )
-        y = np.array([target_labels.index(v) for v in target_values], dtype=float)
-    else:
-        y = np.array([float(v) for v in target_values], dtype=float)
-
-    x_raw = np.array(columns, dtype=float).T
-    numeric_mask = np.array(numeric_flags, dtype=bool)
-
-    mean = x_raw[:, numeric_mask].mean(axis=0)
-    std = x_raw[:, numeric_mask].std(axis=0)
-    std[std == 0] = 1.0
-
-    x_scaled = x_raw.copy()
-    x_scaled[:, numeric_mask] = (x_scaled[:, numeric_mask] - mean) / std
-
-    encoder = DatasetEncoder(
-        raw_features=raw_features,
-        categorical_values=categorical_values,
-        feature_names=feature_names,
-        numeric_mask=numeric_mask,
-        mean=mean,
-        std=std,
+    return Dataset(
+        rows=[dict(zip(names, record, strict=False)) for record in records],
+        categorical={name: _is_categorical(attr_type) for name, attr_type in features},
+        target=np.array(
+            [target_labels.index(v) if target_labels else float(v) for v in raw_target],
+            dtype=float,
+        ),
         target_labels=target_labels,
     )
-    return x_scaled, y, encoder
+
+
+@dataclass
+class DatasetEncoder:
+    """One-hot encoding for categories and z-score for numbers, learned by ``fit``.
+
+    Fit it on training rows only. A category not seen in ``fit`` is encoded as all zeros;
+    the API never relies on this because the request schema rejects unknown categories.
+    """
+
+    categorical_values: dict[str, list[str]]  # only categorical features
+    feature_names: list[str]  # raw names, in column order
+    numeric_mask: BoolArray  # over encoded columns
+    mean: FloatArray
+    std: FloatArray
+
+    @classmethod
+    def fit(cls, rows: Sequence[Mapping[str, object]], categorical: Mapping[str, bool]) -> Self:
+        categorical_values = {
+            name: sorted({str(row[name]) for row in rows})
+            for name, is_categorical in categorical.items()
+            if is_categorical
+        }
+        numeric_mask: list[bool] = []
+        for name in categorical:
+            numeric_mask += [False] * len(categorical_values[name]) if categorical[name] else [True]
+
+        encoder = cls(
+            categorical_values=categorical_values,
+            feature_names=list(categorical),
+            numeric_mask=np.array(numeric_mask, dtype=bool),
+            mean=np.zeros(sum(numeric_mask)),
+            std=np.ones(sum(numeric_mask)),
+        )
+        numbers = encoder.transform(rows)[:, encoder.numeric_mask]
+        encoder.mean = numbers.mean(axis=0)
+        std = numbers.std(axis=0)
+        encoder.std = np.where(std == 0, 1.0, std)
+        return encoder
+
+    def transform(self, rows: Sequence[Mapping[str, object]]) -> FloatArray:
+        encoded: list[list[float]] = []
+        for row in rows:
+            values: list[float] = []
+            for name in self.feature_names:
+                if name in self.categorical_values:
+                    current = str(row[name])
+                    values += [float(current == v) for v in self.categorical_values[name]]
+                else:
+                    values.append(float(str(row[name])))
+            encoded.append(values)
+        matrix = np.array(encoded, dtype=float)
+        matrix[:, self.numeric_mask] = (matrix[:, self.numeric_mask] - self.mean) / self.std
+        return matrix
