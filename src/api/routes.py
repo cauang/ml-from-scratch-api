@@ -49,6 +49,7 @@ def predict_credit(payload: CreditPredictRequest, request: Request) -> CreditPre
         prediction=bundle.credit_labels[class_idx],
         class_index=class_idx,
         encoded_features=int(vec.shape[1]),
+        defaulted_fields=payload.defaulted_fields,
     )
 
 
@@ -67,4 +68,5 @@ def predict_wine(payload: WinePredictRequest, request: Request) -> WinePredictRe
         model_used=payload.model,
         predicted_quality=round(score, 4),
         clamped_score_0_10=round(clamped, 2),
+        defaulted_fields=payload.defaulted_fields,
     )
