@@ -2,15 +2,33 @@
 name = "ml-from-scratch-api"
 version = "1.0.0"
 description = "FastAPI ML inference service backed by from-scratch NumPy implementations of kNN, Naive Bayes, Perceptron, Linear Regression, and MLP."
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+filterwarnings = [
+    # NumPy on macOS Accelerate reports spurious floating-point flags in matmul with finite
+    # inputs and outputs. The tests assert finite results explicitly.
+    "ignore:.*encountered in matmul:RuntimeWarning",
+]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
 
 [tool.ruff]
 line-length = 105
-target-version = "py311"
+target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "W"]
+select = ["E", "F", "I", "W", "B", "UP"]
+
+[tool.mypy]
+files = ["src", "benchmarks"]
+disallow_untyped_defs = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*"]
+ignore_missing_imports = true
